@@ -1493,7 +1493,11 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 // Warn on page refresh during game
 window.addEventListener('beforeunload', (e) => {
     if (isOnline && supabaseChannel) {
-        sendBroadcast('LEAVE', { name: myPlayerName });
+        if (isHost) {
+            sendBroadcast('ROOM_TERMINATED', {});
+        } else {
+            sendBroadcast('LEAVE', { name: myPlayerName });
+        }
     }
     if (!isOnline && GameState.gamePhase !== 'setup' && GameState.gamePhase !== 'gameover') {
         e.preventDefault();
@@ -1717,7 +1721,6 @@ function handleBroadcastMessage({ payload: msg }) {
             if (!isHost) {
                 onlinePlayers = payload.players;
                 GameState.selectedTopic = payload.selectedTopic;
-                updateLobbyPlayerList();
                 
                 if (GameState.selectedTopic) {
                     const topicName = WORD_DATABASE[GameState.selectedTopic].name;
@@ -1726,6 +1729,7 @@ function handleBroadcastMessage({ payload: msg }) {
                     document.getElementById('client-wait-message').textContent = 'Waiting for Host to choose a topic...';
                 }
             }
+            updateLobbyPlayerList();
             break;
             
         case 'START_GAME':
@@ -1813,6 +1817,13 @@ function handleBroadcastMessage({ payload: msg }) {
             if (isHost) {
                 onlinePlayers = onlinePlayers.filter(p => p.clientId !== senderId);
                 broadcastLobbyUpdate();
+            }
+            break;
+            
+        case 'ROOM_TERMINATED':
+            if (!isHost) {
+                alert('The Host has left the room. The room has been terminated.');
+                leaveOnlineRoom();
             }
             break;
     }
@@ -2266,7 +2277,11 @@ function returnOnlineToLobby() {
 
 function leaveOnlineRoom() {
     if (supabaseChannel) {
-        sendBroadcast('LEAVE', { name: myPlayerName });
+        if (isHost) {
+            sendBroadcast('ROOM_TERMINATED', {});
+        } else {
+            sendBroadcast('LEAVE', { name: myPlayerName });
+        }
         supabaseClient.removeChannel(supabaseChannel);
         supabaseChannel = null;
     }
