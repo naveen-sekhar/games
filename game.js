@@ -856,6 +856,11 @@ function initializeApp() {
     document.getElementById('leave-room-btn').addEventListener('click', leaveOnlineRoom);
     document.getElementById('start-online-game-btn').addEventListener('click', startOnlineGame);
     
+    const copyLinkBtn = document.getElementById('copy-link-btn');
+    if (copyLinkBtn) {
+        copyLinkBtn.addEventListener('click', copyRoomJoinLink);
+    }
+    
     // Word reveal cover tap
     const revealCover = document.getElementById('word-reveal-cover');
     if (revealCover) {
@@ -957,6 +962,24 @@ function initializeApp() {
             showScreen('welcome-screen');
         }
     });
+
+    // Check if room param is in URL for auto-joining
+    const urlParams = new URLSearchParams(window.location.search);
+    const roomParam = urlParams.get('room');
+    if (roomParam) {
+        document.getElementById('online-room-code').value = roomParam.toUpperCase();
+        isOnline = true;
+        
+        const url = localStorage.getItem('supabase_url');
+        const key = localStorage.getItem('supabase_key');
+        if (!url || !key) {
+            showScreen('online-setup-screen');
+            loadSupabaseCredentials();
+        } else {
+            showScreen('online-lobby-screen');
+            loadSupabaseCredentials();
+        }
+    }
 }
 
 // ==================== SETUP SCREEN ====================
@@ -2256,6 +2279,32 @@ function leaveOnlineRoom() {
     
     GameState.reset();
     showScreen('welcome-screen');
+}
+
+function copyRoomJoinLink() {
+    if (!roomCode) return;
+    
+    // Generate URL with room query parameter
+    const url = window.location.origin + window.location.pathname + '?room=' + roomCode;
+    
+    // Copy to clipboard
+    navigator.clipboard.writeText(url).then(() => {
+        const copyBtn = document.getElementById('copy-link-btn');
+        if (copyBtn) {
+            const originalText = copyBtn.innerHTML;
+            copyBtn.innerHTML = '✅ Copied Link!';
+            copyBtn.disabled = true;
+            
+            setTimeout(() => {
+                copyBtn.innerHTML = originalText;
+                copyBtn.disabled = false;
+            }, 2000);
+        }
+    }).catch(err => {
+        console.error('Failed to copy join link: ', err);
+        // Fallback alert for local testing contexts (e.g. file:// scheme)
+        alert(`Join Link (Copy from here):\n${url}`);
+    });
 }
 
 // Disable keyboard shortcuts that could be used to cheat
