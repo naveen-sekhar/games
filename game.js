@@ -802,7 +802,8 @@ function preventBackNavigation() {
 }
 
 // ==================== INITIALIZATION ====================
-document.addEventListener('DOMContentLoaded', () => {
+document.addEventListener('DOMContentLoaded', async () => {
+    await fetchConfig();
     initializeApp();
     preventBackNavigation();
 });
@@ -2305,6 +2306,27 @@ function copyRoomJoinLink() {
         // Fallback alert for local testing contexts (e.g. file:// scheme)
         alert(`Join Link (Copy from here):\n${url}`);
     });
+}
+
+async function fetchConfig() {
+    try {
+        const response = await fetch('/api/config');
+        if (response.ok) {
+            const data = await response.json();
+            if (data.url && data.key) {
+                localStorage.setItem('supabase_url', data.url);
+                localStorage.setItem('supabase_key', data.key);
+                
+                // Hide reset API settings button since it's managed by Vercel environment variables
+                const resetBtn = document.getElementById('reset-api-btn');
+                if (resetBtn) {
+                    resetBtn.style.display = 'none';
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('Could not fetch serverless configuration, falling back to local credentials.', e);
+    }
 }
 
 // Disable keyboard shortcuts that could be used to cheat
