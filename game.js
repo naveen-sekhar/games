@@ -809,10 +809,63 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function initializeApp() {
     // Welcome screen
-    document.getElementById('start-game-btn').addEventListener('click', () => {
-        showScreen('setup-screen');
-        initializeSetupScreen();
+    const startOfflineBtn = document.getElementById('start-offline-btn');
+    if (startOfflineBtn) {
+        startOfflineBtn.addEventListener('click', () => {
+            isOnline = false;
+            showScreen('setup-screen');
+            initializeSetupScreen();
+        });
+    }
+    
+    const startOnlineBtn = document.getElementById('start-online-btn');
+    if (startOnlineBtn) {
+        startOnlineBtn.addEventListener('click', () => {
+            const url = localStorage.getItem('supabase_url');
+            const key = localStorage.getItem('supabase_key');
+            if (!url || !key) {
+                showScreen('online-setup-screen');
+                loadSupabaseCredentials();
+            } else {
+                showScreen('online-lobby-screen');
+                loadSupabaseCredentials();
+            }
+        });
+    }
+
+    // Online Setup screen
+    document.getElementById('back-from-setup').addEventListener('click', () => {
+        showScreen('welcome-screen');
     });
+    
+    document.getElementById('save-setup-btn').addEventListener('click', saveSupabaseCredentials);
+    
+    // Online Lobby screen
+    document.getElementById('back-from-lobby').addEventListener('click', () => {
+        showScreen('welcome-screen');
+    });
+    
+    document.getElementById('reset-api-btn').addEventListener('click', () => {
+        showScreen('online-setup-screen');
+        loadSupabaseCredentials();
+    });
+    
+    document.getElementById('join-online-btn').addEventListener('click', connectToOnlineRoom);
+    
+    // Room screen
+    document.getElementById('leave-room-btn').addEventListener('click', leaveOnlineRoom);
+    document.getElementById('start-online-game-btn').addEventListener('click', startOnlineGame);
+    
+    // Word reveal cover tap
+    const revealCover = document.getElementById('word-reveal-cover');
+    if (revealCover) {
+        revealCover.addEventListener('click', () => {
+            revealCover.classList.add('revealed');
+            setTimeout(() => {
+                revealCover.style.display = 'none';
+            }, 300);
+        });
+    }
     
     // Setup screen
     document.getElementById('decrease-players').addEventListener('click', () => {
@@ -860,7 +913,13 @@ function initializeApp() {
     });
     
     // Role reveal
-    document.getElementById('confirm-role').addEventListener('click', confirmRoleViewed);
+    document.getElementById('confirm-role').addEventListener('click', () => {
+        if (isOnline) {
+            confirmOnlineRoleViewed();
+        } else {
+            confirmRoleViewed();
+        }
+    });
     
     // Pass device
     document.getElementById('next-player-ready').addEventListener('click', () => {
@@ -875,13 +934,28 @@ function initializeApp() {
     document.getElementById('continue-after-vote').addEventListener('click', continueAfterVote);
     
     // Mr. White guess
-    document.getElementById('submit-guess').addEventListener('click', submitMrWhiteGuess);
-    document.getElementById('skip-guess').addEventListener('click', () => endGame('civilians'));
+    document.getElementById('submit-guess').addEventListener('click', () => {
+        submitMrWhiteGuess();
+    });
+    document.getElementById('skip-guess').addEventListener('click', () => {
+        if (isOnline) {
+            sendBroadcast('SKIP_GUESS', {});
+            showOnlineWaitingScreen('Skipping Guess', 'Notifying the host...');
+        } else {
+            endGame('civilians');
+        }
+    });
     
     // Game over
     document.getElementById('play-again').addEventListener('click', () => {
-        GameState.reset();
-        showScreen('welcome-screen');
+        if (isOnline) {
+            if (isHost) {
+                sendBroadcast('RETURN_TO_LOBBY', {});
+            }
+        } else {
+            GameState.reset();
+            showScreen('welcome-screen');
+        }
     });
 }
 
@@ -1261,30 +1335,51 @@ function eliminatePlayer(playerName) {
 }
 
 function continueAfterVote() {
-    const mrWhite = GameState.mrWhitePlayer;
-    const activePlayers = getActivePlayers();
-    
-    // Check if Mr. White was eliminated
-    if (mrWhite.eliminated) {
-        // Give Mr. White a chance to guess
-        showMrWhiteGuess();
-        return;
+    if (isOnline) {
+        if (!isHost) return;
+        
+        const mrWhite = GameState.mrWhitePlayer;
+        const activePlayers = getActivePlayers();
+        
+        if (mrWhite.eliminated) {
+            sendBroadcast('CONTINUE_GAME', { nextAction: 'guess' });
+            handleOnlineContinueGame({ nextAction: 'guess' });
+            return;
+        }
+        
+        if (activePlayers.length <= 2) {
+            endOnlineGame('mrwhite');
+            return;
+        }
+        
+        sendBroadcast('CONTINUE_GAME', { nextAction: 'vote' });
+        startOnlineVoting();
+    } else {
+        const mrWhite = GameState.mrWhitePlayer;
+        const activePlayers = getActivePlayers();
+        
+        // Check if Mr. White was eliminated
+        if (mrWhite.eliminated) {
+            // Give Mr. White a chance to guess
+            showMrWhiteGuess();
+            return;
+        }
+        
+        // Check if only Mr. White is left (Mr. White wins)
+        if (activePlayers.length <= 1) {
+            endGame('mrwhite');
+            return;
+        }
+        
+        // Check if only 2 players left (Mr. White wins)
+        if (activePlayers.length <= 2) {
+            endGame('mrwhite');
+            return;
+        }
+        
+        // Continue voting
+        startVoting();
     }
-    
-    // Check if only Mr. White is left (Mr. White wins)
-    if (activePlayers.length <= 1) {
-        endGame('mrwhite');
-        return;
-    }
-    
-    // Check if only 2 players left (Mr. White wins)
-    if (activePlayers.length <= 2) {
-        endGame('mrwhite');
-        return;
-    }
-    
-    // Continue voting
-    startVoting();
 }
 
 // ==================== MR. WHITE GUESS ====================
@@ -1295,18 +1390,24 @@ function showMrWhiteGuess() {
 }
 
 function submitMrWhiteGuess() {
-    const guess = document.getElementById('guess-input').value.trim().toLowerCase();
-    const civilianWord = GameState.civilianWord.toLowerCase();
+    const guessInput = document.getElementById('guess-input');
+    const guess = guessInput.value.trim();
     
     if (!guess) {
         alert('Please enter a guess!');
         return;
     }
     
-    if (guess === civilianWord) {
-        endGame('mrwhite');
+    if (isOnline) {
+        sendBroadcast('SUBMIT_GUESS', { guess: guess });
+        showOnlineWaitingScreen('Submitting Guess', 'Submitting your guess to the host...');
     } else {
-        endGame('civilians');
+        const civilianWord = GameState.civilianWord.toLowerCase();
+        if (guess.toLowerCase() === civilianWord) {
+            endGame('mrwhite');
+        } else {
+            endGame('civilians');
+        }
     }
 }
 
@@ -1367,11 +1468,795 @@ document.addEventListener('contextmenu', e => e.preventDefault());
 
 // Warn on page refresh during game
 window.addEventListener('beforeunload', (e) => {
-    if (GameState.gamePhase !== 'setup' && GameState.gamePhase !== 'gameover') {
+    if (isOnline && supabaseChannel) {
+        sendBroadcast('LEAVE', { name: myPlayerName });
+    }
+    if (!isOnline && GameState.gamePhase !== 'setup' && GameState.gamePhase !== 'gameover') {
         e.preventDefault();
         e.returnValue = '';
     }
 });
+
+// ==================== SUPABASE MULTIPLAYER ====================
+let supabaseClient = null;
+let supabaseChannel = null;
+let clientId = Math.random().toString(36).substring(2, 15);
+let isOnline = false;
+let isHost = false;
+let myPlayerName = "";
+let roomCode = "";
+let onlinePlayers = []; // { clientId, name, isHost, isReady }
+let onlineVotes = {}; // voterName -> votedForName
+
+function obfuscateWord(word, key) {
+    let result = '';
+    const cleanWord = word.trim();
+    const cleanKey = key.trim().toLowerCase();
+    for (let i = 0; i < cleanWord.length; i++) {
+        const charCode = cleanWord.charCodeAt(i);
+        const keyCode = cleanKey.charCodeAt(i % cleanKey.length) || 0;
+        result += String.fromCharCode(charCode ^ keyCode);
+    }
+    return btoa(unescape(encodeURIComponent(result)));
+}
+
+function deobfuscateWord(obfuscated, key) {
+    try {
+        const raw = decodeURIComponent(escape(atob(obfuscated)));
+        let result = '';
+        const cleanKey = key.trim().toLowerCase();
+        for (let i = 0; i < raw.length; i++) {
+            const charCode = raw.charCodeAt(i);
+            const keyCode = cleanKey.charCodeAt(i % cleanKey.length) || 0;
+            result += String.fromCharCode(charCode ^ keyCode);
+        }
+        return result;
+    } catch (e) {
+        return "";
+    }
+}
+
+function loadSupabaseCredentials() {
+    const url = localStorage.getItem('supabase_url') || '';
+    const key = localStorage.getItem('supabase_key') || '';
+    
+    document.getElementById('supabase-url').value = url;
+    document.getElementById('supabase-key').value = key;
+}
+
+function saveSupabaseCredentials() {
+    const urlInput = document.getElementById('supabase-url');
+    const keyInput = document.getElementById('supabase-key');
+    
+    const url = urlInput.value.trim();
+    const key = keyInput.value.trim();
+    
+    if (!url || !key) {
+        alert('Please fill in both the URL and Key fields.');
+        return;
+    }
+    
+    localStorage.setItem('supabase_url', url);
+    localStorage.setItem('supabase_key', key);
+    
+    // Show lobby screen
+    showScreen('online-lobby-screen');
+}
+
+function connectToOnlineRoom() {
+    const nameInput = document.getElementById('online-player-name');
+    const codeInput = document.getElementById('online-room-code');
+    
+    myPlayerName = nameInput.value.trim();
+    const enteredCode = codeInput.value.trim().toUpperCase();
+    
+    if (!myPlayerName) {
+        alert('Please enter your name!');
+        return;
+    }
+    
+    const url = localStorage.getItem('supabase_url');
+    const key = localStorage.getItem('supabase_key');
+    
+    if (!url || !key) {
+        alert('Credentials missing. Please configure Supabase settings.');
+        showScreen('online-setup-screen');
+        return;
+    }
+    
+    if (!supabaseClient) {
+        try {
+            const { createClient } = supabase;
+            supabaseClient = createClient(url, key);
+        } catch (e) {
+            alert('Failed to initialize Supabase client. Check your settings.');
+            console.error(e);
+            return;
+        }
+    }
+    
+    isOnline = true;
+    
+    if (enteredCode) {
+        isHost = false;
+        roomCode = enteredCode;
+    } else {
+        isHost = true;
+        roomCode = generateRoomCode();
+    }
+    
+    document.getElementById('room-code-display').textContent = roomCode;
+    document.getElementById('room-connection-status').textContent = 'Connecting...';
+    document.getElementById('room-connection-status').className = 'status-connecting';
+    
+    showScreen('room-screen');
+    
+    if (isHost) {
+        document.getElementById('host-controls').style.display = 'block';
+        document.getElementById('client-controls').style.display = 'none';
+        initializeOnlineTopicGrid();
+        onlinePlayers = [{ clientId, name: myPlayerName, isHost: true, isReady: false }];
+        updateLobbyPlayerList();
+    } else {
+        document.getElementById('host-controls').style.display = 'none';
+        document.getElementById('client-controls').style.display = 'block';
+        document.getElementById('client-wait-message').textContent = 'Waiting for Host to choose a topic and start...';
+        onlinePlayers = [];
+        updateLobbyPlayerList();
+    }
+    
+    subscribeToRoomChannel();
+}
+
+function generateRoomCode() {
+    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    let code = '';
+    for (let i = 0; i < 4; i++) {
+        code += chars.charAt(Math.floor(Math.random() * chars.length));
+    }
+    return code;
+}
+
+function subscribeToRoomChannel() {
+    if (supabaseChannel) {
+        supabaseClient.removeChannel(supabaseChannel);
+    }
+    
+    supabaseChannel = supabaseClient.channel('room-' + roomCode, {
+        config: {
+            broadcast: { self: true }
+        }
+    });
+    
+    supabaseChannel
+        .on('broadcast', { event: 'game-event' }, handleBroadcastMessage)
+        .subscribe((status) => {
+            if (status === 'SUBSCRIBED') {
+                document.getElementById('room-connection-status').textContent = 'Connected';
+                document.getElementById('room-connection-status').className = 'status-connected';
+                
+                if (!isHost) {
+                    sendBroadcast('JOIN', { clientId, name: myPlayerName });
+                }
+            } else if (status === 'CLOSED' || status === 'CHANNEL_ERROR') {
+                document.getElementById('room-connection-status').textContent = 'Connection Error';
+                document.getElementById('room-connection-status').className = 'status-disconnected';
+            }
+        });
+}
+
+function sendBroadcast(event, payload) {
+    if (supabaseChannel) {
+        supabaseChannel.send({
+            type: 'broadcast',
+            event: 'game-event',
+            payload: {
+                event,
+                payload,
+                senderId: clientId
+            }
+        });
+    }
+}
+
+function handleBroadcastMessage({ payload: msg }) {
+    if (!msg || !msg.event) return;
+    
+    const { event, payload, senderId } = msg;
+    
+    switch (event) {
+        case 'JOIN':
+            if (isHost) {
+                const nameExists = onlinePlayers.some(p => p.name.toLowerCase() === payload.name.toLowerCase());
+                if (nameExists) {
+                    sendBroadcast('JOIN_REJECT', { targetClientId: payload.clientId, reason: 'Name already taken!' });
+                    return;
+                }
+                onlinePlayers.push({
+                    clientId: payload.clientId,
+                    name: payload.name,
+                    isHost: false,
+                    isReady: false
+                });
+                broadcastLobbyUpdate();
+            }
+            break;
+            
+        case 'JOIN_REJECT':
+            if (payload.targetClientId === clientId) {
+                alert('Join rejected: ' + payload.reason);
+                leaveOnlineRoom();
+            }
+            break;
+            
+        case 'LOBBY_UPDATE':
+            if (!isHost) {
+                onlinePlayers = payload.players;
+                GameState.selectedTopic = payload.selectedTopic;
+                updateLobbyPlayerList();
+                
+                if (GameState.selectedTopic) {
+                    const topicName = WORD_DATABASE[GameState.selectedTopic].name;
+                    document.getElementById('client-wait-message').textContent = `Topic selected: ${topicName}. Waiting for Host to start...`;
+                } else {
+                    document.getElementById('client-wait-message').textContent = 'Waiting for Host to choose a topic...';
+                }
+            }
+            break;
+            
+        case 'START_GAME':
+            handleOnlineStartGame(payload);
+            break;
+            
+        case 'PLAYER_READY':
+            if (isHost) {
+                const player = onlinePlayers.find(p => p.name === payload.name);
+                if (player) {
+                    player.isReady = true;
+                    broadcastLobbyUpdate();
+                    
+                    const allReady = onlinePlayers.every(p => p.isReady);
+                    if (allReady) {
+                        sendBroadcast('ALL_READY', {});
+                    }
+                }
+            }
+            break;
+            
+        case 'ALL_READY':
+            startOnlineVoting();
+            break;
+            
+        case 'CAST_VOTE':
+            if (isHost) {
+                onlineVotes[payload.voter] = payload.votedFor;
+                broadcastVoteTally();
+                
+                const activeOnlineNames = GameState.players
+                    .filter(p => !p.eliminated)
+                    .map(p => p.name);
+                
+                const voterCount = Object.keys(onlineVotes).filter(v => activeOnlineNames.includes(v)).length;
+                
+                if (voterCount >= activeOnlineNames.length) {
+                    tallyOnlineVotes();
+                }
+            }
+            break;
+            
+        case 'VOTE_TALLY_UPDATE':
+            updateOnlineVoteTallies(payload.votes);
+            break;
+            
+        case 'VOTE_TIE':
+            alert(`It's a tie between: ${payload.tiedPlayers.join(', ')}! Discuss and vote again.`);
+            resetOnlineVoteUI();
+            break;
+            
+        case 'PLAYER_ELIMINATED':
+            showOnlineEliminationResult(payload);
+            break;
+            
+        case 'CONTINUE_GAME':
+            handleOnlineContinueGame(payload);
+            break;
+            
+        case 'START_MRWHITE_GUESS':
+            showOnlineMrWhiteGuessScreen(payload);
+            break;
+            
+        case 'SUBMIT_GUESS':
+            if (isHost) {
+                handleMrWhiteGuessSubmission(payload.guess);
+            }
+            break;
+            
+        case 'SKIP_GUESS':
+            if (isHost) {
+                endOnlineGame('civilians');
+            }
+            break;
+            
+        case 'GAME_OVER':
+            showOnlineGameOverScreen(payload);
+            break;
+            
+        case 'RETURN_TO_LOBBY':
+            returnOnlineToLobby();
+            break;
+            
+        case 'LEAVE':
+            if (isHost) {
+                onlinePlayers = onlinePlayers.filter(p => p.clientId !== senderId);
+                broadcastLobbyUpdate();
+            }
+            break;
+    }
+}
+
+function broadcastLobbyUpdate() {
+    if (isHost) {
+        sendBroadcast('LOBBY_UPDATE', {
+            players: onlinePlayers,
+            selectedTopic: GameState.selectedTopic
+        });
+    }
+}
+
+function updateLobbyPlayerList() {
+    const list = document.getElementById('lobby-player-list');
+    list.innerHTML = '';
+    
+    onlinePlayers.forEach(player => {
+        const item = document.createElement('div');
+        item.className = 'lobby-player-item';
+        if (player.clientId === clientId) {
+            item.classList.add('is-me');
+        }
+        
+        let badges = '';
+        if (player.isHost) {
+            badges += '<span class="host-badge" style="margin-left: 10px;">👑 Host</span>';
+        }
+        if (player.isReady) {
+            badges += '<span class="ready-badge" style="margin-left: 10px;">✓ Ready</span>';
+        }
+        
+        item.innerHTML = `
+            <span>${player.name}</span>
+            <div>${badges}</div>
+        `;
+        list.appendChild(item);
+    });
+    
+    document.getElementById('joined-count').textContent = onlinePlayers.length;
+    
+    if (isHost) {
+        const startBtn = document.getElementById('start-online-game-btn');
+        if (onlinePlayers.length >= 3 && GameState.selectedTopic) {
+            startBtn.disabled = false;
+            startBtn.textContent = 'Start Game';
+        } else {
+            startBtn.disabled = true;
+            if (onlinePlayers.length < 3) {
+                startBtn.textContent = 'Need 3+ Players';
+            } else {
+                startBtn.textContent = 'Select a Topic';
+            }
+        }
+    }
+}
+
+function initializeOnlineTopicGrid() {
+    const topicGrid = document.getElementById('online-topic-grid');
+    topicGrid.innerHTML = '';
+    
+    Object.entries(WORD_DATABASE).forEach(([key, topic]) => {
+        const btn = document.createElement('button');
+        btn.className = 'topic-btn';
+        btn.textContent = topic.name;
+        btn.dataset.topic = key;
+        
+        if (GameState.selectedTopic === key) {
+            btn.classList.add('selected');
+        }
+        
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#online-topic-grid .topic-btn').forEach(b => b.classList.remove('selected'));
+            btn.classList.add('selected');
+            GameState.selectedTopic = key;
+            broadcastLobbyUpdate();
+        });
+        
+        topicGrid.appendChild(btn);
+    });
+}
+
+function startOnlineGame() {
+    if (!isHost) return;
+    
+    const topic = WORD_DATABASE[GameState.selectedTopic];
+    const shuffledPairs = shuffleArray([...topic.pairs]);
+    const mainPair = shuffledPairs[0];
+    
+    const civilianWord = mainPair.civilian;
+    const mrWhiteWord = mainPair.undercover;
+    
+    const playerNamesList = onlinePlayers.map(p => p.name);
+    const shuffledNames = shuffleArray(playerNamesList);
+    const mrWhiteName = shuffledNames[0];
+    
+    const assignedPlayers = onlinePlayers.map(p => {
+        const role = p.name === mrWhiteName ? 'mrwhite' : 'civilian';
+        const word = role === 'mrwhite' ? mrWhiteWord : civilianWord;
+        return {
+            name: p.name,
+            clientId: p.clientId,
+            role: role,
+            obfuscatedWord: obfuscateWord(word, p.name)
+        };
+    });
+    
+    GameState.civilianWord = civilianWord;
+    GameState.mrWhiteWord = mrWhiteWord;
+    
+    onlinePlayers.forEach(p => p.isReady = false);
+    
+    sendBroadcast('START_GAME', {
+        players: assignedPlayers,
+        civilianWordObfuscated: obfuscateWord(civilianWord, 'civilians_key'),
+        mrWhiteWordObfuscated: obfuscateWord(mrWhiteWord, 'mrwhite_key')
+    });
+}
+
+function handleOnlineStartGame(data) {
+    const myDetails = data.players.find(p => p.clientId === clientId);
+    if (!myDetails) {
+        alert('Could not find my player details in starting game.');
+        leaveOnlineRoom();
+        return;
+    }
+    
+    const revealCover = document.getElementById('word-reveal-cover');
+    if (revealCover) {
+        revealCover.classList.remove('revealed');
+        revealCover.style.display = 'flex';
+    }
+    
+    const myWord = deobfuscateWord(myDetails.obfuscatedWord, myPlayerName);
+    
+    GameState.gamePhase = 'reveal';
+    GameState.players = data.players.map(p => ({
+        name: p.name,
+        role: p.role,
+        word: p.name === myPlayerName ? myWord : '',
+        eliminated: false,
+        hasRevealed: true
+    }));
+    
+    GameState.civilianWord = deobfuscateWord(data.civilianWordObfuscated, 'civilians_key');
+    GameState.mrWhiteWord = deobfuscateWord(data.mrWhiteWordObfuscated, 'mrwhite_key');
+    GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'mrwhite');
+    
+    document.getElementById('player-name-display').textContent = myPlayerName;
+    document.getElementById('word-display').textContent = myWord;
+    
+    showScreen('role-reveal-screen');
+}
+
+function confirmOnlineRoleViewed() {
+    sendBroadcast('PLAYER_READY', { name: myPlayerName });
+    showOnlineWaitingScreen('Memorizing Words', 'Waiting for all players to memorize their words...');
+}
+
+function showOnlineWaitingScreen(title, message) {
+    document.getElementById('waiting-title').textContent = title;
+    document.getElementById('waiting-message').textContent = message;
+    showScreen('waiting-screen');
+}
+
+function startOnlineVoting() {
+    GameState.gamePhase = 'voting';
+    onlineVotes = {};
+    
+    document.getElementById('voting-instruction').textContent = 'Cast your vote for who you think is the odd one out (Mr. White):';
+    document.getElementById('voting-hint').textContent = 'Tap a player to vote. You can change your vote until everyone has voted.';
+    
+    showScreen('voting-screen');
+    initializeOnlineVotingUI();
+}
+
+function initializeOnlineVotingUI() {
+    const container = document.getElementById('vote-options');
+    container.innerHTML = '';
+    
+    const activePlayers = GameState.players.filter(p => !p.eliminated);
+    
+    activePlayers.forEach(player => {
+        const btn = document.createElement('button');
+        btn.className = 'vote-btn';
+        btn.innerHTML = `
+            <span>${player.name}</span>
+            <span class="vote-tally-badge" id="tally-${player.name}">0</span>
+        `;
+        
+        const isMeEliminated = GameState.players.find(p => p.name === myPlayerName)?.eliminated;
+        if (!isMeEliminated) {
+            btn.addEventListener('click', () => {
+                document.querySelectorAll('.vote-btn').forEach(b => b.classList.remove('selected'));
+                btn.classList.add('selected');
+                sendBroadcast('CAST_VOTE', { voter: myPlayerName, votedFor: player.name });
+            });
+        } else {
+            btn.style.cursor = 'not-allowed';
+            btn.title = "You are eliminated and cannot vote.";
+        }
+        
+        container.appendChild(btn);
+    });
+}
+
+function broadcastVoteTally() {
+    if (isHost) {
+        sendBroadcast('VOTE_TALLY_UPDATE', { votes: onlineVotes });
+    }
+}
+
+function updateOnlineVoteTallies(votes) {
+    document.querySelectorAll('.vote-tally-badge').forEach(badge => {
+        badge.textContent = '0';
+        badge.classList.remove('has-votes');
+    });
+    
+    const counts = {};
+    Object.values(votes).forEach(votedFor => {
+        counts[votedFor] = (counts[votedFor] || 0) + 1;
+    });
+    
+    Object.entries(counts).forEach(([playerName, count]) => {
+        const badge = document.getElementById(`tally-${playerName}`);
+        if (badge) {
+            badge.textContent = count;
+            if (count > 0) {
+                badge.classList.add('has-votes');
+            }
+        }
+    });
+}
+
+function tallyOnlineVotes() {
+    if (!isHost) return;
+    
+    const activePlayers = GameState.players.filter(p => !p.eliminated);
+    const activeNames = activePlayers.map(p => p.name);
+    
+    const counts = {};
+    activeNames.forEach(name => counts[name] = 0);
+    
+    Object.entries(onlineVotes).forEach(([voter, votedFor]) => {
+        const isVoterActive = GameState.players.find(p => p.name === voter && !p.eliminated);
+        if (isVoterActive && counts[votedFor] !== undefined) {
+            counts[votedFor]++;
+        }
+    });
+    
+    let maxVotes = -1;
+    let candidates = [];
+    
+    Object.entries(counts).forEach(([name, count]) => {
+        if (count > maxVotes) {
+            maxVotes = count;
+            candidates = [name];
+        } else if (count === maxVotes) {
+            candidates.push(name);
+        }
+    });
+    
+    if (candidates.length > 1 && maxVotes > 0) {
+        onlineVotes = {};
+        sendBroadcast('VOTE_TIE', { tiedPlayers: candidates });
+    } else if (candidates.length === 1 && maxVotes > 0) {
+        const eliminatedName = candidates[0];
+        const player = GameState.players.find(p => p.name === eliminatedName);
+        player.eliminated = true;
+        
+        sendBroadcast('PLAYER_ELIMINATED', {
+            name: eliminatedName,
+            role: player.role
+        });
+    }
+}
+
+function resetOnlineVoteUI() {
+    document.querySelectorAll('.vote-btn').forEach(b => b.classList.remove('selected'));
+    document.querySelectorAll('.vote-tally-badge').forEach(badge => {
+        badge.textContent = '0';
+        badge.classList.remove('has-votes');
+    });
+    onlineVotes = {};
+}
+
+function showOnlineEliminationResult(data) {
+    const player = GameState.players.find(p => p.name === data.name);
+    if (player) {
+        player.eliminated = true;
+    }
+    
+    const resultContent = document.getElementById('vote-result-content');
+    const continueBtn = document.getElementById('continue-after-vote');
+    
+    if (data.role === 'mrwhite') {
+        resultContent.innerHTML = `
+            <div class="result-icon">🎯</div>
+            <h2>You Found Them!</h2>
+            <p class="eliminated-name">${data.name}</p>
+            <p class="result-message">has the <strong>DIFFERENT WORD!</strong></p>
+            <p class="result-sub">But they get one chance to guess your word...</p>
+        `;
+        if (isHost) {
+            continueBtn.textContent = 'Let Them Guess';
+            continueBtn.style.display = 'block';
+        } else {
+            continueBtn.style.display = 'none';
+        }
+    } else {
+        resultContent.innerHTML = `
+            <div class="result-icon">❌</div>
+            <h2>Wrong Person!</h2>
+            <p class="eliminated-name">${data.name}</p>
+            <p class="result-message">had the <strong>SAME WORD</strong> as you!</p>
+            <p class="result-sub">The person with the different word is still playing...</p>
+        `;
+        if (isHost) {
+            continueBtn.textContent = 'Continue Voting';
+            continueBtn.style.display = 'block';
+        } else {
+            continueBtn.style.display = 'none';
+        }
+    }
+    
+    showScreen('vote-results-screen');
+}
+
+function handleOnlineContinueGame(data) {
+    const action = data.nextAction;
+    
+    if (action === 'guess') {
+        if (myPlayerName === GameState.mrWhitePlayer.name) {
+            document.getElementById('mrwhite-name').textContent = myPlayerName;
+            document.getElementById('guess-input').value = '';
+            showScreen('mrwhite-guess-screen');
+        } else {
+            showOnlineWaitingScreen('Mr. White is Guessing', `${GameState.mrWhitePlayer.name} is guessing the civilian word...`);
+        }
+    } else if (action === 'vote') {
+        startOnlineVoting();
+    }
+}
+
+function handleMrWhiteGuessSubmission(guess) {
+    if (!isHost) return;
+    
+    const civilianWord = GameState.civilianWord.toLowerCase();
+    const correct = guess.trim().toLowerCase() === civilianWord;
+    
+    if (correct) {
+        endOnlineGame('mrwhite', guess, true);
+    } else {
+        endOnlineGame('civilians', guess, false);
+    }
+}
+
+function endOnlineGame(winner, guess = '', correct = false) {
+    if (!isHost) return;
+    
+    sendBroadcast('GAME_OVER', {
+        winner,
+        guess,
+        correct,
+        players: GameState.players
+    });
+}
+
+function showOnlineGameOverScreen(data) {
+    GameState.gamePhase = "gameover";
+    GameState.winner = data.winner;
+    
+    const announcement = document.getElementById('winner-announcement');
+    const mrWhiteName = GameState.mrWhitePlayer.name;
+    
+    if (data.winner === 'civilians') {
+        announcement.innerHTML = `
+            <div class="winner-icon">🎉</div>
+            <h2>Civilians Win!</h2>
+            <p>Mr. White has been defeated!</p>
+        `;
+    } else {
+        announcement.innerHTML = `
+            <div class="winner-icon">🎭</div>
+            <h2>Mr. White Wins!</h2>
+            <p>${mrWhiteName} has outsmarted everyone!</p>
+        `;
+    }
+    
+    if (data.guess) {
+        const resultLabel = data.correct ? 'correctly guessed' : 'incorrectly guessed';
+        announcement.innerHTML += `<p style="font-size: 0.9rem; margin-top: 10px;">Mr. White ${resultLabel} the word: <strong>${data.guess}</strong></p>`;
+    }
+    
+    const summary = document.getElementById('game-summary');
+    summary.innerHTML = '<h3>Player Roles</h3>';
+    
+    data.players.forEach(player => {
+        const roleClass = player.role;
+        const roleLabel = player.role === 'mrwhite' ? 'Mr. White' : 'Civilian';
+        
+        summary.innerHTML += `
+            <div class="summary-item">
+                <span>${player.name}</span>
+                <span class="role-badge ${roleClass}">${roleLabel}</span>
+            </div>
+        `;
+    });
+    
+    summary.innerHTML += `
+        <div class="summary-item">
+            <span>Civilian Word:</span>
+            <strong>${GameState.civilianWord}</strong>
+        </div>
+        <div class="summary-item">
+            <span>Mr. White's Word:</span>
+            <strong>${GameState.mrWhiteWord}</strong>
+        </div>
+    `;
+    
+    const playAgainBtn = document.getElementById('play-again');
+    if (isHost) {
+        playAgainBtn.textContent = 'Play Again (Host)';
+        playAgainBtn.style.display = 'block';
+    } else {
+        playAgainBtn.style.display = 'none';
+        summary.innerHTML += `<p style="text-align: center; color: var(--gray); font-style: italic; margin-top: 15px;">Waiting for Host to restart the game...</p>`;
+    }
+    
+    showScreen('game-over-screen');
+}
+
+function returnOnlineToLobby() {
+    GameState.players = [];
+    GameState.civilianWord = "";
+    GameState.mrWhiteWord = "";
+    GameState.gamePhase = "setup";
+    GameState.winner = null;
+    GameState.mrWhitePlayer = null;
+    
+    onlinePlayers.forEach(p => p.isReady = false);
+    
+    showScreen('room-screen');
+    updateLobbyPlayerList();
+    
+    if (isHost) {
+        initializeOnlineTopicGrid();
+    }
+}
+
+function leaveOnlineRoom() {
+    if (supabaseChannel) {
+        sendBroadcast('LEAVE', { name: myPlayerName });
+        supabaseClient.removeChannel(supabaseChannel);
+        supabaseChannel = null;
+    }
+    
+    isOnline = false;
+    isHost = false;
+    myPlayerName = "";
+    roomCode = "";
+    onlinePlayers = [];
+    onlineVotes = {};
+    
+    GameState.reset();
+    showScreen('welcome-screen');
+}
 
 // Disable keyboard shortcuts that could be used to cheat
 document.addEventListener('keydown', (e) => {
