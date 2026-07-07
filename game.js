@@ -1757,7 +1757,11 @@ function handleBroadcastMessage({ payload: msg }) {
             
         case 'CAST_VOTE':
             if (isHost) {
-                onlineVotes[payload.voter] = payload.votedFor;
+                if (!payload.votedFor) {
+                    delete onlineVotes[payload.voter];
+                } else {
+                    onlineVotes[payload.voter] = payload.votedFor;
+                }
                 broadcastVoteTally();
                 
                 const activeOnlineNames = GameState.players
@@ -2018,9 +2022,15 @@ function initializeOnlineVotingUI() {
         const isMeEliminated = GameState.players.find(p => p.name === myPlayerName)?.eliminated;
         if (!isMeEliminated) {
             btn.addEventListener('click', () => {
+                const isAlreadySelected = btn.classList.contains('selected');
                 document.querySelectorAll('.vote-btn').forEach(b => b.classList.remove('selected'));
-                btn.classList.add('selected');
-                sendBroadcast('CAST_VOTE', { voter: myPlayerName, votedFor: player.name });
+                
+                if (isAlreadySelected) {
+                    sendBroadcast('CAST_VOTE', { voter: myPlayerName, votedFor: null });
+                } else {
+                    btn.classList.add('selected');
+                    sendBroadcast('CAST_VOTE', { voter: myPlayerName, votedFor: player.name });
+                }
             });
         } else {
             btn.style.cursor = 'not-allowed';
