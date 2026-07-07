@@ -7,32 +7,51 @@
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="theme-color" content="#000000">
-    <title>Mr. White - Party Game</title>
+    <title>Party Game Hub</title>
     <link rel="stylesheet" href="styles.css">
     <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 </head>
 <body>
     <div id="app">
+        <!-- Game Selection Screen -->
+        <section id="game-select-screen" class="screen active">
+            <div class="container" style="text-align: center;">
+                <div class="logo">
+                    <span class="logo-icon">🎮</span>
+                    <h1>Game Hub</h1>
+                    <p class="tagline">Select a game to start playing</p>
+                </div>
+                <div class="name-buttons" style="margin-top: 25px;">
+                    <button id="select-mrwhite-btn" class="btn btn-primary btn-large" style="margin-bottom: 15px; display: flex; align-items: center; justify-content: center; gap: 10px;">
+                        <span>🎭</span> Mr. White
+                    </button>
+                    <button id="select-rajarani-btn" class="btn btn-primary btn-large" style="background: linear-gradient(135deg, #ffd93d 0%, #ffc000 100%); color: #000000; box-shadow: 0 4px 20px rgba(255, 217, 61, 0.4); display: flex; align-items: center; justify-content: center; gap: 10px;">
+                        <span>👑</span> Raja Rani
+                    </button>
+                </div>
+            </div>
+        </section>
+
         <!-- Welcome Screen -->
-        <section id="welcome-screen" class="screen active">
+        <section id="welcome-screen" class="screen">
             <div class="container">
                 <div class="logo">
-                    <span class="logo-icon">🎭</span>
-                    <h1>Mr. White</h1>
-                    <p class="tagline">The Social Deduction Party Game</p>
+                    <span class="logo-icon" id="welcome-logo-icon">🎭</span>
+                    <h1 id="welcome-title">Mr. White</h1>
+                    <p class="tagline" id="welcome-tagline">The Social Deduction Party Game</p>
                 </div>
                 <button id="start-offline-btn" class="btn btn-primary btn-large">Pass & Play (Offline)</button>
                 <div style="margin-top: 15px;"></div>
                 <button id="start-online-btn" class="btn btn-secondary btn-large">Online Play (Remote)</button>
                 <div class="rules-preview">
-                    <h3>How to Play</h3>
-                    <ul>
-                        <li>🎴 Everyone gets a secret word</li>
-                        <li>🤔 One player has a DIFFERENT word</li>
-                        <li>💬 Give clues about your word</li>
-                        <li>🗳️ Vote to find the odd one out!</li>
+                    <h3 id="rules-title">How to Play</h3>
+                    <ul id="rules-list">
+                        <!-- Populated dynamically by JS -->
                     </ul>
+                </div>
+                <div style="margin-top: 20px; text-align: center;">
+                    <button id="back-to-game-select" class="btn btn-secondary" style="padding: 8px 16px; font-size: 0.8rem; border-radius: var(--radius); width: 100%;">← Back to Games</button>
                 </div>
             </div>
         </section>
@@ -98,9 +117,15 @@
 
                 <!-- Host Only Controls -->
                 <div id="host-controls" class="host-controls" style="display: none; border-top: 1px solid rgba(0, 255, 136, 0.2); padding-top: 20px;">
-                    <div class="setup-section" style="margin-bottom: 20px;">
+                    <div class="setup-section" id="online-setup-topic-section" style="margin-bottom: 20px;">
                         <label style="display: block; font-weight: 600; margin-bottom: 10px;">Select Topic</label>
                         <div id="online-topic-grid" class="topic-grid">
+                            <!-- Populated by JS -->
+                        </div>
+                    </div>
+                    <div class="setup-section" id="online-setup-roles-section" style="display: none; margin-bottom: 20px;">
+                        <label style="display: block; font-weight: 600; margin-bottom: 10px;">Roles in this Game</label>
+                        <div id="online-roles-preview-list" class="player-order" style="flex-wrap: wrap; justify-content: center; gap: 8px;">
                             <!-- Populated by JS -->
                         </div>
                     </div>
@@ -143,10 +168,16 @@
                     <span class="hint">3-12 players</span>
                 </div>
 
-                <div class="setup-section">
+                <div class="setup-section" id="setup-topic-section">
                     <label>Select Topic</label>
                     <div id="topic-grid" class="topic-grid">
                         <!-- Topics will be populated by JS -->
+                    </div>
+                </div>
+                <div class="setup-section" id="setup-roles-section" style="display: none;">
+                    <label>Roles in this Game</label>
+                    <div id="roles-preview-list" class="player-order" style="margin-top: 10px; flex-wrap: wrap; justify-content: center; gap: 8px;">
+                        <!-- Roles will be populated by JS -->
                     </div>
                 </div>
 
@@ -279,6 +310,12 @@
                 </div>
                 <div id="game-summary" class="game-summary">
                     <!-- Summary will be populated by JS -->
+                </div>
+                <div id="cumulative-scoreboard-container" style="display: none; margin-top: 25px; border-top: 1px solid rgba(0, 255, 136, 0.2); padding-top: 20px;">
+                    <h3 style="text-align: center; margin-bottom: 15px;">Cumulative Scoreboard</h3>
+                    <div id="cumulative-scoreboard-table" style="overflow-x: auto; max-height: 250px; overflow-y: auto;">
+                        <!-- Table will be rendered here dynamically -->
+                    </div>
                 </div>
                 <button id="play-again" class="btn btn-primary btn-large">Play Again</button>
             </div>

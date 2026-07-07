@@ -790,6 +790,15 @@ function showScreen(screenId) {
     document.querySelectorAll('.screen').forEach(screen => {
         screen.classList.remove('active');
     });
+    
+    // Hide scoreboard container on non-gameover screens
+    if (screenId !== 'game-over-screen') {
+        const scoreboard = document.getElementById('cumulative-scoreboard-container');
+        if (scoreboard) {
+            scoreboard.style.display = 'none';
+        }
+    }
+    
     document.getElementById(screenId).classList.add('active');
 }
 
@@ -809,6 +818,31 @@ document.addEventListener('DOMContentLoaded', async () => {
 });
 
 function initializeApp() {
+    // Game Selection screen
+    const selectMrWhiteBtn = document.getElementById('select-mrwhite-btn');
+    if (selectMrWhiteBtn) {
+        selectMrWhiteBtn.addEventListener('click', () => {
+            setGameMode('mrwhite');
+            showScreen('welcome-screen');
+        });
+    }
+    
+    const selectRajaRaniBtn = document.getElementById('select-rajarani-btn');
+    if (selectRajaRaniBtn) {
+        selectRajaRaniBtn.addEventListener('click', () => {
+            setGameMode('rajarani');
+            showScreen('welcome-screen');
+        });
+    }
+    
+    const backToGameSelect = document.getElementById('back-to-game-select');
+    if (backToGameSelect) {
+        backToGameSelect.addEventListener('click', () => {
+            GameState.fullReset();
+            showScreen('game-select-screen');
+        });
+    }
+
     // Welcome screen
     const startOfflineBtn = document.getElementById('start-offline-btn');
     if (startOfflineBtn) {
@@ -893,7 +927,7 @@ function initializeApp() {
     });
     
     document.getElementById('continue-to-names').addEventListener('click', () => {
-        if (!GameState.selectedTopic) {
+        if (GameState.selectedGame === 'mrwhite' && !GameState.selectedTopic) {
             alert('Please select a topic!');
             return;
         }
@@ -956,11 +990,19 @@ function initializeApp() {
     document.getElementById('play-again').addEventListener('click', () => {
         if (isOnline) {
             if (isHost) {
-                sendBroadcast('RETURN_TO_LOBBY', {});
+                if (GameState.selectedGame === 'rajarani') {
+                    sendBroadcast('RETURN_TO_LOBBY', { currentRound: GameState.currentRound + 1 });
+                } else {
+                    sendBroadcast('RETURN_TO_LOBBY', {});
+                }
             }
         } else {
-            GameState.reset();
-            showScreen('welcome-screen');
+            if (GameState.selectedGame === 'rajarani') {
+                startNextRajaRaniRound();
+            } else {
+                GameState.fullReset();
+                showScreen('welcome-screen');
+            }
         }
     });
 
@@ -985,6 +1027,11 @@ function initializeApp() {
 
 // ==================== SETUP SCREEN ====================
 function initializeSetupScreen() {
+    if (GameState.selectedGame === 'rajarani') {
+        updateRolesPreview();
+        updatePlayerCountDisplay();
+        return;
+    }
     // Populate topic grid
     const topicGrid = document.getElementById('topic-grid');
     topicGrid.innerHTML = '';
@@ -1009,6 +1056,9 @@ function initializeSetupScreen() {
 
 function updatePlayerCountDisplay() {
     document.getElementById('player-count').textContent = GameState.playerCount;
+    if (GameState.selectedGame === 'rajarani') {
+        updateRolesPreview();
+    }
 }
 
 // ==================== NAMES SCREEN ====================
@@ -1060,14 +1110,16 @@ function startCardReveal() {
     
     GameState.playerNames = names;
     
-    // Select random word pair from topic
-    const topic = WORD_DATABASE[GameState.selectedTopic];
-    const shuffledPairs = shuffleArray([...topic.pairs]);
-    
-    // Use the same pair - civilians get one word, Mr. White gets the similar word
-    const mainPair = shuffledPairs[0];
-    GameState.civilianWord = mainPair.civilian;      // e.g., "Coffee"
-    GameState.mrWhiteWord = mainPair.undercover;     // e.g., "Tea" (similar word)
+    if (GameState.selectedGame === 'mrwhite') {
+        // Select random word pair from topic
+        const topic = WORD_DATABASE[GameState.selectedTopic];
+        const shuffledPairs = shuffleArray([...topic.pairs]);
+        
+        // Use the same pair - civilians get one word, Mr. White gets the similar word
+        const mainPair = shuffledPairs[0];
+        GameState.civilianWord = mainPair.civilian;      // e.g., "Coffee"
+        GameState.mrWhiteWord = mainPair.undercover;     // e.g., "Tea" (similar word)
+    }
     
     // Assign roles
     assignRoles();
@@ -1082,42 +1134,71 @@ function startCardReveal() {
 }
 
 function assignRoles() {
-    // Create role distribution
-    const roles = [];
-    
-    // Add Mr. White
-    roles.push('mrwhite');
-    
-    // Fill rest with civilians
-    while (roles.length < GameState.playerCount) {
-        roles.push('civilian');
-    }
-    
-    // Shuffle roles
-    const shuffledRoles = shuffleArray(roles);
-    
-    // Create player objects
-    GameState.players = GameState.playerNames.map((name, index) => {
-        const role = shuffledRoles[index];
-        let word = "";
+    if (GameState.selectedGame === 'rajarani') {
+        const count = GameState.playerCount;
+        const rolesList = getRolesForCount(count);
+        const shuffledRoles = shuffleArray(rolesList);
         
-        if (role === 'civilian') {
-            word = GameState.civilianWord;
-        } else if (role === 'mrwhite') {
-            word = GameState.mrWhiteWord;
+        GameState.players = GameState.playerNames.map((name, index) => {
+            const roleObj = shuffledRoles[index];
+            let wordText = roleObj.name;
+            if (roleObj.key === 'raja') wordText += " (+1000 pts)";
+            else if (roleObj.key === 'rani') wordText += " (+500 pts)";
+            else if (roleObj.key === 'minister') wordText += " (+250 pts)";
+            else if (roleObj.key === 'police') wordText += " (Find the Thief)";
+            else if (roleObj.key === 'thief') wordText += " (+100 pts if uncaught)";
+            else if (roleObj.key === 'neutral') wordText += " (+0 pts)";
+            
+            return {
+                name,
+                role: roleObj.key,
+                roleName: roleObj.name,
+                word: wordText,
+                eliminated: false,
+                hasRevealed: false,
+                score: 0
+            };
+        });
+        
+        GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'thief');
+    } else {
+        // Create role distribution
+        const roles = [];
+        
+        // Add Mr. White
+        roles.push('mrwhite');
+        
+        // Fill rest with civilians
+        while (roles.length < GameState.playerCount) {
+            roles.push('civilian');
         }
         
-        return {
-            name,
-            role,
-            word,
-            eliminated: false,
-            hasRevealed: false
-        };
-    });
-    
-    // Store Mr. White reference
-    GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'mrwhite');
+        // Shuffle roles
+        const shuffledRoles = shuffleArray(roles);
+        
+        // Create player objects
+        GameState.players = GameState.playerNames.map((name, index) => {
+            const role = shuffledRoles[index];
+            let word = "";
+            
+            if (role === 'civilian') {
+                word = GameState.civilianWord;
+            } else if (role === 'mrwhite') {
+                word = GameState.mrWhiteWord;
+            }
+            
+            return {
+                name,
+                role,
+                word,
+                eliminated: false,
+                hasRevealed: false
+            };
+        });
+        
+        // Store Mr. White reference
+        GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'mrwhite');
+    }
 }
 
 function initializeCardGrid() {
@@ -1302,8 +1383,17 @@ function nextTurn() {
 function startVoting() {
     GameState.gamePhase = "voting";
     
-    showScreen('voting-screen');
-    initializeVoting();
+    if (GameState.selectedGame === 'rajarani') {
+        document.getElementById('voting-instruction').textContent = 'Police must investigate offline, then select who they think is the Thief:';
+        document.getElementById('voting-hint').textContent = 'Tap a player to accuse them.';
+        showScreen('voting-screen');
+        initializeRajaRaniVoting();
+    } else {
+        document.getElementById('voting-instruction').textContent = 'Discuss offline, then select who the group voted for:';
+        document.getElementById('voting-hint').textContent = 'Tap a player to eliminate them';
+        showScreen('voting-screen');
+        initializeVoting();
+    }
 }
 
 function initializeVoting() {
@@ -1360,6 +1450,11 @@ function eliminatePlayer(playerName) {
 
 function continueAfterVote() {
     if (isOnline) {
+        if (GameState.selectedGame === 'rajarani') {
+            if (!isHost) return;
+            endRajaRaniOnlineGame();
+            return;
+        }
         if (!isHost) return;
         
         const mrWhite = GameState.mrWhitePlayer;
@@ -1379,6 +1474,10 @@ function continueAfterVote() {
         sendBroadcast('CONTINUE_GAME', { nextAction: 'vote' });
         startOnlineVoting();
     } else {
+        if (GameState.selectedGame === 'rajarani') {
+            showRajaRaniScoreboard();
+            return;
+        }
         const mrWhite = GameState.mrWhitePlayer;
         const activePlayers = getActivePlayers();
         
@@ -1722,11 +1821,20 @@ function handleBroadcastMessage({ payload: msg }) {
                 onlinePlayers = payload.players;
                 GameState.selectedTopic = payload.selectedTopic;
                 
-                if (GameState.selectedTopic) {
-                    const topicName = WORD_DATABASE[GameState.selectedTopic].name;
-                    document.getElementById('client-wait-message').textContent = `Topic selected: ${topicName}. Waiting for Host to start...`;
+                if (payload.game) {
+                    GameState.selectedGame = payload.game;
+                    setGameMode(payload.game);
+                }
+                
+                if (GameState.selectedGame === 'mrwhite') {
+                    if (GameState.selectedTopic) {
+                        const topicName = WORD_DATABASE[GameState.selectedTopic].name;
+                        document.getElementById('client-wait-message').textContent = `Topic selected: ${topicName}. Waiting for Host to start...`;
+                    } else {
+                        document.getElementById('client-wait-message').textContent = 'Waiting for Host to choose a topic...';
+                    }
                 } else {
-                    document.getElementById('client-wait-message').textContent = 'Waiting for Host to choose a topic...';
+                    document.getElementById('client-wait-message').textContent = 'Waiting for Host to start Raja Rani...';
                 }
             }
             updateLobbyPlayerList();
@@ -1814,7 +1922,42 @@ function handleBroadcastMessage({ payload: msg }) {
             break;
             
         case 'RETURN_TO_LOBBY':
-            returnOnlineToLobby();
+            if (GameState.selectedGame === 'rajarani') {
+                returnOnlineRajaRaniToLobby(payload.currentRound);
+            } else {
+                returnOnlineToLobby();
+            }
+            break;
+            
+        case 'POLICE_ACCUSE':
+            if (isHost) {
+                GameState.rajaRaniAccused = payload.accusedName;
+                tallyRajaRaniScores();
+                const accusedObj = GameState.players.find(p => p.name === payload.accusedName);
+                sendBroadcast('POLICE_ACCUSED', {
+                    accusedName: payload.accusedName,
+                    isCorrect: accusedObj.role === 'thief',
+                    roles: GameState.players
+                });
+            }
+            break;
+            
+        case 'POLICE_ACCUSED':
+            if (!isHost) {
+                GameState.players = payload.roles;
+                GameState.rajaRaniAccused = payload.accusedName;
+                showOnlineRajaRaniAccusedResult(payload.accusedName, payload.isCorrect);
+            }
+            break;
+            
+        case 'ROUND_END':
+            if (!isHost) {
+                GameState.players = payload.players;
+                GameState.cumulativeScores = payload.cumulativeScores;
+                GameState.scoreHistory = payload.scoreHistory;
+                GameState.currentRound = payload.currentRound;
+                showRajaRaniScoreboard();
+            }
             break;
             
         case 'LEAVE':
@@ -1837,7 +1980,8 @@ function broadcastLobbyUpdate() {
     if (isHost) {
         sendBroadcast('LOBBY_UPDATE', {
             players: onlinePlayers,
-            selectedTopic: GameState.selectedTopic
+            selectedTopic: GameState.selectedTopic,
+            game: GameState.selectedGame
         });
     }
 }
@@ -1870,9 +2014,14 @@ function updateLobbyPlayerList() {
     
     document.getElementById('joined-count').textContent = onlinePlayers.length;
     
+    if (isOnline && GameState.selectedGame === 'rajarani') {
+        updateOnlineRolesPreview();
+    }
+    
     if (isHost) {
         const startBtn = document.getElementById('start-online-game-btn');
-        if (onlinePlayers.length >= 3 && GameState.selectedTopic) {
+        const needsTopic = GameState.selectedGame === 'mrwhite';
+        if (onlinePlayers.length >= 3 && (!needsTopic || GameState.selectedTopic)) {
             startBtn.disabled = false;
             startBtn.textContent = 'Start Game';
         } else {
@@ -1914,38 +2063,71 @@ function initializeOnlineTopicGrid() {
 function startOnlineGame() {
     if (!isHost) return;
     
-    const topic = WORD_DATABASE[GameState.selectedTopic];
-    const shuffledPairs = shuffleArray([...topic.pairs]);
-    const mainPair = shuffledPairs[0];
-    
-    const civilianWord = mainPair.civilian;
-    const mrWhiteWord = mainPair.undercover;
-    
-    const playerNamesList = onlinePlayers.map(p => p.name);
-    const shuffledNames = shuffleArray(playerNamesList);
-    const mrWhiteName = shuffledNames[0];
-    
-    const assignedPlayers = onlinePlayers.map(p => {
-        const role = p.name === mrWhiteName ? 'mrwhite' : 'civilian';
-        const word = role === 'mrwhite' ? mrWhiteWord : civilianWord;
-        return {
-            name: p.name,
-            clientId: p.clientId,
-            role: role,
-            obfuscatedWord: obfuscateWord(word, p.name)
-        };
-    });
-    
-    GameState.civilianWord = civilianWord;
-    GameState.mrWhiteWord = mrWhiteWord;
-    
-    onlinePlayers.forEach(p => p.isReady = false);
-    
-    sendBroadcast('START_GAME', {
-        players: assignedPlayers,
-        civilianWordObfuscated: obfuscateWord(civilianWord, 'civilians_key'),
-        mrWhiteWordObfuscated: obfuscateWord(mrWhiteWord, 'mrwhite_key')
-    });
+    if (GameState.selectedGame === 'rajarani') {
+        const count = onlinePlayers.length;
+        const rolesList = getRolesForCount(count);
+        const shuffledRoles = shuffleArray(rolesList);
+        
+        const assignedPlayers = onlinePlayers.map((p, index) => {
+            const roleObj = shuffledRoles[index];
+            let wordText = roleObj.name;
+            if (roleObj.key === 'raja') wordText += " (+1000 pts)";
+            else if (roleObj.key === 'rani') wordText += " (+500 pts)";
+            else if (roleObj.key === 'minister') wordText += " (+250 pts)";
+            else if (roleObj.key === 'police') wordText += " (Find the Thief)";
+            else if (roleObj.key === 'thief') wordText += " (+100 pts if uncaught)";
+            else if (roleObj.key === 'neutral') wordText += " (+0 pts)";
+            
+            return {
+                name: p.name,
+                clientId: p.clientId,
+                role: roleObj.key,
+                roleName: roleObj.name,
+                obfuscatedWord: obfuscateWord(wordText, p.name)
+            };
+        });
+        
+        onlinePlayers.forEach(p => p.isReady = false);
+        
+        sendBroadcast('START_GAME', {
+            players: assignedPlayers,
+            game: 'rajarani'
+        });
+    } else {
+        const topic = WORD_DATABASE[GameState.selectedTopic];
+        const shuffledPairs = shuffleArray([...topic.pairs]);
+        const mainPair = shuffledPairs[0];
+        
+        const civilianWord = mainPair.civilian;
+        const mrWhiteWord = mainPair.undercover;
+        
+        const playerNamesList = onlinePlayers.map(p => p.name);
+        const shuffledNames = shuffleArray(playerNamesList);
+        const mrWhiteName = shuffledNames[0];
+        
+        const assignedPlayers = onlinePlayers.map(p => {
+            const role = p.name === mrWhiteName ? 'mrwhite' : 'civilian';
+            const word = role === 'mrwhite' ? mrWhiteWord : civilianWord;
+            return {
+                name: p.name,
+                clientId: p.clientId,
+                role: role,
+                obfuscatedWord: obfuscateWord(word, p.name)
+            };
+        });
+        
+        GameState.civilianWord = civilianWord;
+        GameState.mrWhiteWord = mrWhiteWord;
+        
+        onlinePlayers.forEach(p => p.isReady = false);
+        
+        sendBroadcast('START_GAME', {
+            players: assignedPlayers,
+            civilianWordObfuscated: obfuscateWord(civilianWord, 'civilians_key'),
+            mrWhiteWordObfuscated: obfuscateWord(mrWhiteWord, 'mrwhite_key'),
+            game: 'mrwhite'
+        });
+    }
 }
 
 function handleOnlineStartGame(data) {
@@ -1954,6 +2136,11 @@ function handleOnlineStartGame(data) {
         alert('Could not find my player details in starting game.');
         leaveOnlineRoom();
         return;
+    }
+    
+    // Sync the selected game key
+    if (data.game) {
+        GameState.selectedGame = data.game;
     }
     
     const revealCover = document.getElementById('word-reveal-cover');
@@ -1965,17 +2152,31 @@ function handleOnlineStartGame(data) {
     const myWord = deobfuscateWord(myDetails.obfuscatedWord, myPlayerName);
     
     GameState.gamePhase = 'reveal';
-    GameState.players = data.players.map(p => ({
-        name: p.name,
-        role: p.role,
-        word: p.name === myPlayerName ? myWord : '',
-        eliminated: false,
-        hasRevealed: true
-    }));
     
-    GameState.civilianWord = deobfuscateWord(data.civilianWordObfuscated, 'civilians_key');
-    GameState.mrWhiteWord = deobfuscateWord(data.mrWhiteWordObfuscated, 'mrwhite_key');
-    GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'mrwhite');
+    if (GameState.selectedGame === 'rajarani') {
+        GameState.players = data.players.map(p => ({
+            name: p.name,
+            role: p.role,
+            roleName: p.roleName || p.role,
+            word: p.name === myPlayerName ? myWord : '',
+            eliminated: false,
+            hasRevealed: true
+        }));
+        
+        GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'thief');
+    } else {
+        GameState.players = data.players.map(p => ({
+            name: p.name,
+            role: p.role,
+            word: p.name === myPlayerName ? myWord : '',
+            eliminated: false,
+            hasRevealed: true
+        }));
+        
+        GameState.civilianWord = deobfuscateWord(data.civilianWordObfuscated, 'civilians_key');
+        GameState.mrWhiteWord = deobfuscateWord(data.mrWhiteWordObfuscated, 'mrwhite_key');
+        GameState.mrWhitePlayer = GameState.players.find(p => p.role === 'mrwhite');
+    }
     
     document.getElementById('player-name-display').textContent = myPlayerName;
     document.getElementById('word-display').textContent = myWord;
@@ -1998,8 +2199,19 @@ function startOnlineVoting() {
     GameState.gamePhase = 'voting';
     onlineVotes = {};
     
-    document.getElementById('voting-instruction').textContent = 'Cast your vote for who you think is the odd one out (Mr. White):';
-    document.getElementById('voting-hint').textContent = 'Tap a player to vote. You can change your vote until everyone has voted.';
+    if (GameState.selectedGame === 'rajarani') {
+        const myRole = GameState.players.find(p => p.name === myPlayerName)?.role;
+        if (myRole === 'police') {
+            document.getElementById('voting-instruction').textContent = 'You are the Police 👮! Investigate and accuse the Thief:';
+            document.getElementById('voting-hint').textContent = 'Tap a player to make your final accusation.';
+        } else {
+            document.getElementById('voting-instruction').textContent = 'Police Investigation in progress...';
+            document.getElementById('voting-hint').textContent = 'Waiting for the Police 👮 to make an accusation.';
+        }
+    } else {
+        document.getElementById('voting-instruction').textContent = 'Cast your vote for who you think is the odd one out (Mr. White):';
+        document.getElementById('voting-hint').textContent = 'Tap a player to vote. You can change your vote until everyone has voted.';
+    }
     
     showScreen('voting-screen');
     initializeOnlineVotingUI();
@@ -2010,6 +2222,41 @@ function initializeOnlineVotingUI() {
     container.innerHTML = '';
     
     const activePlayers = GameState.players.filter(p => !p.eliminated);
+    
+    if (GameState.selectedGame === 'rajarani') {
+        const myRole = GameState.players.find(p => p.name === myPlayerName)?.role;
+        if (myRole === 'police') {
+            // Police gets buttons for all players who are not the police
+            const candidates = activePlayers.filter(p => p.role !== 'police');
+            candidates.forEach(player => {
+                const btn = document.createElement('button');
+                btn.className = 'vote-btn';
+                btn.innerHTML = `<span>${player.name}</span>`;
+                btn.addEventListener('click', () => {
+                    document.querySelectorAll('.vote-btn').forEach(b => b.classList.remove('selected'));
+                    btn.classList.add('selected');
+                    sendBroadcast('POLICE_ACCUSE', { accusedName: player.name });
+                });
+                container.appendChild(btn);
+            });
+        } else {
+            // Non-police see loading list
+            const spinner = document.createElement('div');
+            spinner.className = 'loading-spinner';
+            spinner.style.margin = '15px auto';
+            container.appendChild(spinner);
+            
+            activePlayers.forEach(player => {
+                const item = document.createElement('div');
+                item.className = 'lobby-player-item';
+                item.style.justifyContent = 'center';
+                item.style.marginBottom = '10px';
+                item.innerHTML = `<span>${player.name}</span>`;
+                container.appendChild(item);
+            });
+        }
+        return;
+    }
     
     activePlayers.forEach(player => {
         const btn = document.createElement('button');
@@ -2331,6 +2578,359 @@ function copyRoomJoinLink() {
         // Fallback alert for local testing contexts (e.g. file:// scheme)
         alert(`Join Link (Copy from here):\n${url}`);
     });
+}
+
+// ==================== RAJA RANI FUNCTIONS ====================
+const NEUTRAL_ROLES = [
+    "Driver 🚗", "Milkman 🥛", "Delivery Boy 📦", "Chef 🍳", "Gardener 🌻", 
+    "Teacher 🍎", "Doctor 🩺", "Electrician ⚡", "Farmer 🚜", "Carpenter 🪚", 
+    "Mechanic 🔧", "Postman ✉️", "Barber 💈", "Shopkeeper 🏪"
+];
+
+function setGameMode(gameKey) {
+    GameState.selectedGame = gameKey;
+    
+    const logoIcon = document.getElementById('welcome-logo-icon');
+    const title = document.getElementById('welcome-title');
+    const tagline = document.getElementById('welcome-tagline');
+    const rulesTitle = document.getElementById('rules-title');
+    const rulesList = document.getElementById('rules-list');
+    
+    if (gameKey === 'mrwhite') {
+        logoIcon.textContent = '🎭';
+        title.textContent = 'Mr. White';
+        tagline.textContent = 'The Social Deduction Party Game';
+        rulesTitle.textContent = 'How to Play';
+        rulesList.innerHTML = `
+            <li>🎴 Everyone gets a secret word</li>
+            <li>🤔 One player has a DIFFERENT word</li>
+            <li>💬 Give clues about your word</li>
+            <li>🗳️ Vote to find the odd one out!</li>
+        `;
+        document.getElementById('setup-topic-section').style.display = 'block';
+        document.getElementById('setup-roles-section').style.display = 'none';
+        
+        document.getElementById('online-setup-topic-section').style.display = 'block';
+        document.getElementById('online-setup-roles-section').style.display = 'none';
+    } else {
+        logoIcon.textContent = '👑';
+        title.textContent = 'Raja Rani';
+        tagline.textContent = 'The Classic Tamil Chits Game';
+        rulesTitle.textContent = 'Roles and Objectives';
+        rulesList.innerHTML = `
+            <li>👑 Raja (+1000 points) & 👸 Rani (+500 points)</li>
+            <li>👨‍💼 Minister (+250 points) - for 5+ players</li>
+            <li>👮 Police (Find the Thief to get +100 points)</li>
+            <li>🕵️ Thief (Avoid the Police to get +100 points)</li>
+        `;
+        document.getElementById('setup-topic-section').style.display = 'none';
+        document.getElementById('setup-roles-section').style.display = 'block';
+        updateRolesPreview();
+        
+        document.getElementById('online-setup-topic-section').style.display = 'none';
+        document.getElementById('online-setup-roles-section').style.display = 'block';
+        updateOnlineRolesPreview();
+    }
+}
+
+function getRolesForCount(count) {
+    const roles = [];
+    if (count >= 3) {
+        roles.push({ key: 'raja', name: 'Raja 👑', points: 1000 });
+        roles.push({ key: 'police', name: 'Police 👮', points: 'Variable' });
+        roles.push({ key: 'thief', name: 'Thief 🕵️', points: 100 });
+    }
+    if (count >= 4) {
+        roles.push({ key: 'rani', name: 'Rani 👸', points: 500 });
+    }
+    if (count >= 5) {
+        roles.push({ key: 'minister', name: 'Minister 👨‍💼', points: 250 });
+    }
+    
+    let neutralIdx = 0;
+    while (roles.length < count) {
+        const neutralName = NEUTRAL_ROLES[neutralIdx % NEUTRAL_ROLES.length];
+        roles.push({ key: 'neutral', name: neutralName, points: 0 });
+        neutralIdx++;
+    }
+    return roles;
+}
+
+function updateRolesPreview() {
+    const list = document.getElementById('roles-preview-list');
+    if (!list) return;
+    list.innerHTML = '';
+    
+    const count = GameState.playerCount;
+    const roles = getRolesForCount(count);
+    
+    roles.forEach(role => {
+        const chip = document.createElement('div');
+        chip.className = 'player-chip';
+        chip.style.borderColor = role.key === 'police' ? '#ffd93d' : 'rgba(0, 255, 136, 0.2)';
+        chip.innerHTML = `${role.name}`;
+        list.appendChild(chip);
+    });
+}
+
+function updateOnlineRolesPreview() {
+    const list = document.getElementById('online-roles-preview-list');
+    if (!list) return;
+    list.innerHTML = '';
+    
+    const count = onlinePlayers.length || 3;
+    const roles = getRolesForCount(count);
+    
+    roles.forEach(role => {
+        const chip = document.createElement('div');
+        chip.className = 'player-chip';
+        chip.style.borderColor = role.key === 'police' ? '#ffd93d' : 'rgba(0, 255, 136, 0.2)';
+        chip.innerHTML = `${role.name}`;
+        list.appendChild(chip);
+    });
+}
+
+function initializeRajaRaniVoting() {
+    const container = document.getElementById('vote-options');
+    container.innerHTML = '';
+    
+    const candidates = GameState.players.filter(p => p.role !== 'police');
+    candidates.forEach(player => {
+        const btn = document.createElement('button');
+        btn.className = 'vote-btn';
+        btn.innerHTML = `<span>${player.name}</span>`;
+        btn.addEventListener('click', () => accuseRajaRaniThief(player.name));
+        container.appendChild(btn);
+    });
+}
+
+function accuseRajaRaniThief(accusedName) {
+    GameState.rajaRaniAccused = accusedName;
+    tallyRajaRaniScores();
+}
+
+function tallyRajaRaniScores() {
+    const accused = GameState.players.find(p => p.name === GameState.rajaRaniAccused);
+    const thief = GameState.players.find(p => p.role === 'thief');
+    const isCorrect = accused.role === 'thief';
+    
+    GameState.players.forEach(p => {
+        if (p.role === 'raja') {
+            p.score = 1000;
+        } else if (p.role === 'rani') {
+            p.score = 500;
+        } else if (p.role === 'minister') {
+            p.score = 250;
+        } else if (p.role === 'police') {
+            p.score = isCorrect ? 100 : 0;
+        } else if (p.role === 'thief') {
+            p.score = isCorrect ? 0 : 100;
+        } else {
+            p.score = 0;
+        }
+        
+        if (!GameState.cumulativeScores[p.name]) {
+            GameState.cumulativeScores[p.name] = 0;
+        }
+        GameState.cumulativeScores[p.name] += p.score;
+        
+        if (!GameState.scoreHistory[p.name]) {
+            GameState.scoreHistory[p.name] = [];
+        }
+        GameState.scoreHistory[p.name].push(p.score);
+    });
+    
+    const resultContent = document.getElementById('vote-result-content');
+    const continueBtn = document.getElementById('continue-after-vote');
+    
+    if (isCorrect) {
+        resultContent.innerHTML = `
+            <div class="result-icon">👮🎯</div>
+            <h2>Police Caught the Thief!</h2>
+            <p class="eliminated-name">${GameState.rajaRaniAccused}</p>
+            <p class="result-message">was indeed the <strong>Thief!</strong></p>
+            <p class="result-sub">Police gets +100 points. Thief gets 0 points.</p>
+        `;
+    } else {
+        resultContent.innerHTML = `
+            <div class="result-icon">🕵️💨</div>
+            <h2>Thief Escaped!</h2>
+            <p class="eliminated-name">${GameState.rajaRaniAccused}</p>
+            <p class="result-message">was the <strong>${accused ? accused.roleName : 'Neutral'}</strong>, not the Thief!</p>
+            <p class="result-sub">The Thief was <strong>${thief ? thief.name : 'Unknown'}</strong>.</p>
+            <p class="result-sub">Thief gets +100 points. Police gets 0 points.</p>
+        `;
+    }
+    
+    continueBtn.textContent = 'View Scoreboard';
+    continueBtn.style.display = 'block';
+    showScreen('vote-results-screen');
+}
+
+function showRajaRaniScoreboard() {
+    GameState.gamePhase = 'gameover';
+    
+    const announcement = document.getElementById('winner-announcement');
+    announcement.innerHTML = `
+        <div class="winner-icon">🏆</div>
+        <h2>Round ${GameState.currentRound} Results</h2>
+    `;
+    
+    const summary = document.getElementById('game-summary');
+    summary.innerHTML = '<h3>Round Scores</h3>';
+    
+    GameState.players.forEach(p => {
+        summary.innerHTML += `
+            <div class="summary-item">
+                <span>${p.name} (${p.roleName})</span>
+                <strong style="color: #00ff88;">+${p.score}</strong>
+            </div>
+        `;
+    });
+    
+    const tableDiv = document.getElementById('cumulative-scoreboard-table');
+    document.getElementById('cumulative-scoreboard-container').style.display = 'block';
+    
+    let tableHtml = `
+        <table class="scoreboard-table">
+            <thead>
+                <tr>
+                    <th>Player</th>
+    `;
+    
+    for (let r = 1; r <= GameState.currentRound; r++) {
+        tableHtml += `<th>R${r}</th>`;
+    }
+    tableHtml += `
+                    <th>Total</th>
+                </tr>
+            </thead>
+            <tbody>
+    `;
+    
+    // Sort player names by cumulative score descending
+    const sortedNames = [...GameState.playerNames].sort((a, b) => {
+        return (GameState.cumulativeScores[b] || 0) - (GameState.cumulativeScores[a] || 0);
+    });
+    
+    sortedNames.forEach(name => {
+        tableHtml += `
+            <tr>
+                <td>${name}</td>
+        `;
+        const history = GameState.scoreHistory[name] || [];
+        for (let r = 0; r < GameState.currentRound; r++) {
+            const score = history[r] !== undefined ? history[r] : '-';
+            tableHtml += `<td>${score}</td>`;
+        }
+        tableHtml += `
+                <td class="total-score">${GameState.cumulativeScores[name] || 0}</td>
+            </tr>
+        `;
+    });
+    
+    tableHtml += `
+            </tbody>
+        </table>
+    `;
+    
+    tableDiv.innerHTML = tableHtml;
+    
+    const playAgainBtn = document.getElementById('play-again');
+    if (isOnline) {
+        if (isHost) {
+            playAgainBtn.textContent = 'Next Round (Host)';
+            playAgainBtn.style.display = 'block';
+        } else {
+            playAgainBtn.style.display = 'none';
+        }
+    } else {
+        playAgainBtn.textContent = 'Next Round';
+        playAgainBtn.style.display = 'block';
+    }
+    
+    showScreen('game-over-screen');
+}
+
+function startNextRajaRaniRound() {
+    GameState.currentRound++;
+    GameState.rajaRaniAccused = null;
+    
+    assignRoles();
+    
+    GameState.availableCards = Array(GameState.playerCount).fill(false);
+    GameState.revealedCount = 0;
+    GameState.gamePhase = "reveal";
+    
+    showScreen('card-reveal-screen');
+    initializeCardGrid();
+}
+
+function showOnlineRajaRaniAccusedResult(accusedName, isCorrect) {
+    const resultContent = document.getElementById('vote-result-content');
+    const continueBtn = document.getElementById('continue-after-vote');
+    
+    const accused = GameState.players.find(p => p.name === accusedName);
+    const thief = GameState.players.find(p => p.role === 'thief');
+    
+    if (isCorrect) {
+        resultContent.innerHTML = `
+            <div class="result-icon">👮🎯</div>
+            <h2>Police Caught the Thief!</h2>
+            <p class="eliminated-name">${accusedName}</p>
+            <p class="result-message">was indeed the <strong>Thief!</strong></p>
+            <p class="result-sub">Police gets +100 points. Thief gets 0 points.</p>
+        `;
+    } else {
+        resultContent.innerHTML = `
+            <div class="result-icon">🕵️💨</div>
+            <h2>Thief Escaped!</h2>
+            <p class="eliminated-name">${accusedName}</p>
+            <p class="result-message">was the <strong>${accused ? accused.roleName : 'Neutral'}</strong>, not the Thief!</p>
+            <p class="result-sub">The Thief was <strong>${thief ? thief.name : 'Unknown'}</strong>.</p>
+            <p class="result-sub">Thief gets +100 points. Police gets 0 points.</p>
+        `;
+    }
+    
+    if (isHost) {
+        continueBtn.textContent = 'View Scoreboard';
+        continueBtn.style.display = 'block';
+    } else {
+        continueBtn.style.display = 'none';
+    }
+    
+    showScreen('vote-results-screen');
+}
+
+function endRajaRaniOnlineGame() {
+    if (!isHost) return;
+    
+    sendBroadcast('ROUND_END', {
+        players: GameState.players,
+        cumulativeScores: GameState.cumulativeScores,
+        scoreHistory: GameState.scoreHistory,
+        currentRound: GameState.currentRound
+    });
+    
+    showRajaRaniScoreboard();
+}
+
+function returnOnlineRajaRaniToLobby(newRound) {
+    GameState.players = [];
+    GameState.rajaRaniAccused = null;
+    GameState.gamePhase = "setup";
+    GameState.winner = null;
+    GameState.mrWhitePlayer = null;
+    GameState.currentRound = newRound;
+    
+    onlinePlayers.forEach(p => p.isReady = false);
+    
+    showScreen('room-screen');
+    updateLobbyPlayerList();
+    
+    if (isHost) {
+        updateOnlineRolesPreview();
+    }
 }
 
 async function fetchConfig() {
